@@ -1,7 +1,7 @@
 import sqlite3, time, json, os, re, pandas as pd
 from pydantic import BaseModel, Field, PositiveInt
 from langchain.memory import ConversationBufferMemory
-from langchain.tools import tool
+from langchain.tools import StructuredTool
 from langchain.agents import initialize_agent, AgentType
 from langchain_openai import ChatOpenAI
 
@@ -91,31 +91,15 @@ from langchain_openai import ChatOpenAI
 #     args_schema=RunQueryArgs,
 # )
 
+schema_line = (
+    "Executes **read-only SELECTs** against ONE table:\n"
+    "orders(id, item, qty, price, order_date).  Use no other table/column.\n"
+    "If you used any table ≠ orders, rewrite."
+)
 
-@tool
+
 def run_query(input: str) -> str:
-    """Query the SINGLE 'orders' table in sales_demo.db. NEVER use other tables.
-
-    Schema STRICTLY ENFORCED:
-    - Table name: orders (NOT sales, transactions, etc.)
-    - Columns: id, item, qty, price, order_date
-
-    Rules:
-    1. Only SELECT queries allowed
-    2. Table MUST be 'orders'
-    3. Invalid columns will fail
-    4. LIMIT 50 auto-added if missing
-
-    Examples (CORRECT):
-    - SELECT SUM(qty*price) FROM orders WHERE order_date = '2024-05-01'
-    - SELECT item, price FROM orders LIMIT 5
-
-    Examples (WRONG):
-    - SELECT * FROM sales  # Invalid table
-    - SELECT customer FROM orders  # Invalid column
-    """
-
-    sql_query = input.strip()
+    sql_query = input.strip().rstrip(";")
     # hard-cap if no LIMIT
     if "limit" not in sql_query.lower():
         sql_query += " LIMIT 50"
@@ -124,10 +108,6 @@ def run_query(input: str) -> str:
     if not sql_query.lower().lstrip().startswith("select"):
         raise ValueError("Only SELECT queries are permitted.")
 
-    # Enforce table name
-    if "from orders" not in sql_query:  # Enforce table name
-        raise ValueError("Only queries against 'orders' table are permitted")
-
     db_path = os.getenv("TEST_DB_PATH", "sales_demo.db")
     with sqlite3.connect(db_path, uri=True, check_same_thread=False) as conn:
         cur = conn.execute(sql_query)
@@ -135,16 +115,20 @@ def run_query(input: str) -> str:
         cols = [d[0] for d in cur.description]
         df = pd.DataFrame(rows, columns=cols)
 
-    return df.to_json(orient="records", ensure_ascii=False)
+    return df.to_json(orient="records")
 
 
-llm = ChatOpenAI(model="gpt-4.1", temperature=0)
+run_query_tool = StructuredTool.from_function(
+    func=run_query, name="run_query", description=schema_line
+)
+
+llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
 memory = ConversationBufferMemory(
     input_key="input", memory_key="chat_history", return_messages=True
 )
 
 agent = initialize_agent(
-    tools=[run_query],
+    tools=[run_query_tool],
     llm=llm,
     agent="chat-conversational-react-description",
     memory=memory,
