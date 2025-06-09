@@ -7,9 +7,11 @@ from langchain_openai import ChatOpenAI
 
 # print("cwd:", os.getcwd())  # see what working directory we are in
 
-# import datetime as dt
 
+# ------------------------------------------------------------------------
 # # create SQLITE sample DB:
+
+# import datetime as dt
 # conn = sqlite3.connect("sales_demo.db")
 # cur = conn.cursor()
 # cur.execute("""
@@ -42,6 +44,7 @@ from langchain_openai import ChatOpenAI
 # conn = sqlite3.connect("sales_demo.db")
 # count = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
 # print("rows:", count)
+# ------------------------------------------------------------------------
 
 
 # class RunQueryArgs(BaseModel):
@@ -141,3 +144,52 @@ agent.invoke(
     {"input": "Explain the previous answer in one sentence a child could understand."}
 )
 agent.invoke({"input": "How many orders containts the item 'Bible'?"})
+
+
+# > Entering new AgentExecutor chain...
+# ```json
+# {
+#     "action": "run_query",
+#     "action_input": "SELECT SUM(qty * price) AS total_revenue FROM orders WHERE order_date = '2024-05-01';"
+# }
+# ```
+# Observation: [{"total_revenue":68.92}]
+# Thought:```json
+# {
+#     "action": "Final Answer",
+#     "action_input": "The total revenue for 2024-05-01 was $68.92."
+# }
+# ```
+
+# > Finished chain.
+
+
+# > Entering new AgentExecutor chain...
+# ```json
+# {
+#     "action": "Final Answer",
+#     "action_input": "The total amount of money made from selling items on May 1st, 2024, was $68.92."
+# }
+# ```
+
+# > Finished chain.
+
+
+# > Entering new AgentExecutor chain...
+# ```json
+# {
+#     "action": "run_query",
+#     "action_input": "SELECT COUNT(*) FROM orders WHERE item = 'Bible'"
+# }
+# ```
+# Observation: [{"COUNT(*)":4}]
+# Thought:```json
+# {
+#     "action": "Final Answer",
+#     "action_input": "The item 'Bible' appears in 4 orders."
+# }
+# ```
+
+# > Finished chain.
+
+# Reflection:  There was hallucination in the llm query where it was inventing table name and other fields becuase my constraints and schema included in the tool description were being truncated, I had to implement a very specific usage of tool to make sure my description wasn't truncated and schema disregarded.
