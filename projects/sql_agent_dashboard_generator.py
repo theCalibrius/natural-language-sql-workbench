@@ -1,4 +1,5 @@
 import sqlite3, io, time, json, os, re, pandas as pd
+import streamlit as st
 from langchain_openai import ChatOpenAI
 from langchain.chains import LLMChain
 from langchain.prompts import PromptTemplate
@@ -10,7 +11,7 @@ from PIL import Image
 conn = sqlite3.connect("recent_sales.db")
 cur = conn.cursor()
 
-# # Create sample table
+# # Create sample table (only run one time, then commented out)
 # cur.execute("""
 # CREATE TABLE IF NOT EXISTS sales (
 #     id INTEGER PRIMARY KEY,
@@ -41,10 +42,6 @@ cur = conn.cursor()
 # conn.commit()
 # conn.close()
 # print("recent_sales.db ready")
-
-# conn = sqlite3.connect("recent_sales.db")
-# count = conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
-# print("rows:", count)
 
 # Create chain
 llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
@@ -116,6 +113,12 @@ print("parsed_2:", parsed_2)
 print("sql_query:", parsed_2["sql_query"])
 data_2 = execute_query(parsed_2["sql_query"])
 print("data_2:", data_2)
+# data_2:           item  total_qty
+# 0        Bible         12
+# 1     Crucifix          1
+# 2       Hymnal          2
+# 3  Prayer Card          4
+# 4       Rosary          5
 generate_chart(
     data_2,
     parsed_2["x_axis"],
@@ -123,3 +126,28 @@ generate_chart(
     parsed_2["title"],
     parsed_2["chart_type"],
 )
+# Output -> /chart.png written to disk
+
+# Short Answers:
+# There could be SQL errors if there is any problem with the generated query.  And given that there are no constraints on the user question, there is room for problematic queries to be generated and throw errors when executed.  Also the query could be fine, but the data fetched from the chart could be nil or sparse and this could throw errors for pandas chart plotting.
+# If the model doesn't know what the schema is of the table, it can't reliably translate the NL question into SQL.  It needs to know the precise names of the columns in the table in order to create accurate SQL, "close enough" won't work when executing SQL, it will fail.
+
+# Begin Streamlit App
+st.title("Natural Language to SQL Chart Generator")
+question = st.text_input("Enter your data question:")
+
+if question:
+    returned_query = sql_chain.invoke({"question": question})
+    st.write("Generated SQL:")
+    parsed_response = json.loads(returned_query["text"])
+    x_axis, y_axis, title, chart_type, sql_query = (
+        parsed_response["x_axis"],
+        parsed_response["y_axis"],
+        parsed_response["title"],
+        parsed_response["chart_type"],
+        parsed_response["sql_query"],
+    )
+    st.code(sql_query)
+    query_data = execute_query(sql_query)
+    fig, ax = plt.subplots()
+    query_data.plot(kind=parsed_response)
