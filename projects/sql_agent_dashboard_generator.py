@@ -1,8 +1,9 @@
-import sqlite3, time, json, os, re, pandas as pd
+import sqlite3, io, time, json, os, re, pandas as pd
 from langchain_openai import ChatOpenAI
 from langchain.chains import LLMChain
 from langchain.prompts import PromptTemplate
-import matplotlib as plt
+import matplotlib.pyplot as plt
+from PIL import Image
 
 
 # Generate SQLite DB with small test dataset
@@ -41,9 +42,9 @@ cur = conn.cursor()
 # conn.close()
 # print("recent_sales.db ready")
 
-conn = sqlite3.connect("recent_sales.db")
-count = conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
-print("rows:", count)
+# conn = sqlite3.connect("recent_sales.db")
+# count = conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
+# print("rows:", count)
 
 # Create chain
 llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
@@ -73,21 +74,52 @@ def execute_query(sql_query):
     return df
 
 
-response = sql_chain.invoke({"question": "Quantities per item sold in May"})
-print("response:", response)
-
-
 def generate_chart(dataFrame, x_axis_label, y_axis_label, chart_title, chart_type):
+    # Generate your plot
     dataFrame.plot(x=x_axis_label, y=y_axis_label, kind=chart_type, title=chart_title)
-    plt.plot()
+
+    # Save to buffer
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png")
+    buf.seek(0)
+
+    # display in notebook
+    Image.open(buf).show()
+
+    # save to disk for Streamlit/Gradio
+    with open("chart.png", "wb") as f:
+        f.write(buf.getvalue())
+
+    plt.close()
 
 
+# First Query
+response = sql_chain.invoke({"question": "Top 3 items by quantity sold in may"})
 parsed = json.loads(response["text"])
 print("parsed:", parsed)
 print("sql_query:", parsed["sql_query"])
 data = execute_query(parsed["sql_query"])
 print("data:", data)
-
+# data:           item  total_qty
+# 0        Bible         12
+# 1       Rosary          5
+# 2  Prayer Card          4
 generate_chart(
     data, parsed["x_axis"], parsed["y_axis"], parsed["title"], parsed["chart_type"]
+)
+# Output -> /chart.png written to disk
+
+# Second Query
+response_2 = sql_chain.invoke({"question": "Quantities per item sold in May"})
+parsed_2 = json.loads(response_2["text"])
+print("parsed_2:", parsed_2)
+print("sql_query:", parsed_2["sql_query"])
+data_2 = execute_query(parsed_2["sql_query"])
+print("data_2:", data_2)
+generate_chart(
+    data_2,
+    parsed_2["x_axis"],
+    parsed_2["y_axis"],
+    parsed_2["title"],
+    parsed_2["chart_type"],
 )
