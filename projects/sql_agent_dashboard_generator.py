@@ -132,9 +132,24 @@ def generate_chart(dataFrame, x_axis_label, y_axis_label, chart_title, chart_typ
 # )
 # Output -> /chart.png written to disk
 
-# Short Answers:
-# There could be SQL errors if there is any problem with the generated query.  And given that there are no constraints on the user question, there is room for problematic queries to be generated and throw errors when executed.  Also the query could be fine, but the data fetched from the chart could be nil or sparse and this could throw errors for pandas chart plotting.
-# If the model doesn't know what the schema is of the table, it can't reliably translate the NL question into SQL.  It needs to know the precise names of the columns in the table in order to create accurate SQL, "close enough" won't work when executing SQL, it will fail.
+
+def check_for_errors(question):
+    BANNED_WORDS = ["drop", "delete", "update", "insert"]
+
+    if not question.strip():
+        st.error("Input is empty")
+        st.stop()
+
+    if len(question.strip()) < 8:
+        st.warning("Question may be too short")
+
+    if any(term in question.lower() for term in BANNED_WORDS):
+        st.error("Only read-only queries are allowed.")
+        st.stop()
+
+
+def generate_plot(data):
+    data.plot(kind=chart_type, x=x_axis, y=y_axis, title=title, ax=ax)
 
 
 # Begin Streamlit App
@@ -145,31 +160,24 @@ with st.form("query_form"):
     submitted = st.form_submit_button("Submit")
 
     if submitted:
-        if not question.strip():
-            st.error("Input is empty")
+        check_for_errors(question)
+
+        try:
+            returned_query = sql_chain.invoke({"question": question})
+            st.write("Generated SQL:")
+            parsed_response = json.loads(returned_query["text"])
+            x_axis, y_axis, title, chart_type, sql_query = (
+                parsed_response["x_axis"],
+                parsed_response["y_axis"],
+                parsed_response["title"],
+                parsed_response["chart_type"],
+                parsed_response["sql_query"],
+            )
+            st.code(sql_query)
+            query_data = execute_query(sql_query)
+            fig, ax = plt.subplots()
+            generate_plot(query_data)
+            st.pyplot(fig)
+        except Exception as e:
+            st.error(f"Error: {e}")
             st.stop()
-
-        if len(question.strip()) < 8:
-            st.warning("Question may be too short")
-
-        if any(
-            term in question.lower() for term in ["drop", "delete", "update", "insert"]
-        ):
-            st.error("Only read-only queries are allowed.")
-            st.stop()
-
-        returned_query = sql_chain.invoke({"question": question})
-        st.write("Generated SQL:")
-        parsed_response = json.loads(returned_query["text"])
-        x_axis, y_axis, title, chart_type, sql_query = (
-            parsed_response["x_axis"],
-            parsed_response["y_axis"],
-            parsed_response["title"],
-            parsed_response["chart_type"],
-            parsed_response["sql_query"],
-        )
-        st.code(sql_query)
-        query_data = execute_query(sql_query)
-        fig, ax = plt.subplots()
-        query_data.plot(kind=chart_type, x=x_axis, y=y_axis, title=title, ax=ax)
-        st.pyplot(fig)
