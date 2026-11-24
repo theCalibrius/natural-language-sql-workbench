@@ -1,6 +1,8 @@
 # Natural Language SQL Workbench
 
-Two interfaces explore the same sales questions with different output contracts. An orders agent carries query results into conversational follow-ups. A Streamlit dashboard turns a question into inspectable SQL, a result table and a chart. The two applications retain their separate 2025 schemas.
+Ask a sales question, inspect the SQL and see which rows support the answer. The orders agent carries results into a follow-up. A separate Streamlit application requests SQL and a chart specification, checks the returned columns, then renders the table and chart. In both paths, SQLite enforces which data a generated statement can read.
+
+[Follow two questions through the offline workbench](examples/workbench.md). The capture includes the May 1 revenue calculation, chart axes and data, and a rejected write. The plans are fixed and the database results are computed. Streamlit rendering and live model planning remain unverified.
 
 | Interface | Database | Historical schema |
 |---|---|---|
@@ -12,14 +14,12 @@ Two interfaces explore the same sales questions with different output contracts.
 Use Python 3.11 or later with the standard `sqlite3` module. The core, fixture builder and command-line demo have no third-party dependencies. Run from the repository root.
 
 ```sh
-python3 projects/database.py
+python3 examples/workbench.py
 python3 projects/txt_to_sql_agent.py
 python3 -m unittest discover -s tests -v
 ```
 
-The agent queries the May 1 orders and returns a row containing **68.92**. Its second turn explains the amount using the preceding result. Offline mode uses two fixed demonstration turns. The dashboard's fixed example groups May 2024 sales by item; the first row is **Bible, 12 units**.
-
-The builder maps the eight recovered example transactions into the two schemas. It publishes complete databases under the ignored `data/` directory, leaves existing files intact and resolves paths relative to the module. Each interface can initialize its own fixture on first use.
+The first command exercises both schemas in temporary databases. The second runs two conversational turns and returns **$68.92** for May 1. For persistent fixtures, `python3 projects/database.py` builds both under the ignored `data/` directory using the eight [seed transactions](fixtures/transactions.csv).
 
 ## Architecture
 
@@ -68,18 +68,11 @@ python projects/txt_to_sql_agent.py --hosted "What was the total revenue on 2024
 
 For the dashboard, install both optional manifests and enable **Use hosted model**. Hosted requests contain the schema and question. Agent follow-ups also send recent questions and results. Credentials should remain in the environment. The optional dependency ranges and live provider behavior were not verified during modernization.
 
-## Files and test coverage
+## Inspect the implementation
 
-| Path | Responsibility |
-|---|---|
-| `projects/txt_to_sql_agent.py` | Orders tool selection, conversation evidence and CLI |
-| `projects/sql_agent_dashboard_generator.py` | Chart contract, result validation and Streamlit form |
-| `projects/database.py` | Fixture creation, table-specific authorization and bounded execution |
-| `projects/model_io.py` | Hosted request, question checks and JSON parsing |
-| `fixtures/transactions.csv` | Distributable sample transactions |
-| `tests/test_workbench.py` | Fresh fixture, query-policy, agent, chart and optional Streamlit application tests |
+Start with the [SQLite authorizer and progress handler](projects/database.py), then follow the [orders agent](projects/txt_to_sql_agent.py) or [chart validation and rendering](projects/sql_agent_dashboard_generator.py). The [provider adapter](projects/model_io.py) parses model responses; each application validates its own output contract.
 
-Tests cover known quantities and revenue, repeat initialization, wrong schemas, denied operations, bounded work, truncation, empty charts, malformed plans and conversational follow-ups. Offline tests inject model replies. A model can still generate plausible but semantically incorrect SQL or an inaccurate follow-up. Data volumes, currencies and reporting periods are deliberately limited. No live-model accuracy or latency benchmark is available.
+The [offline tests](tests/test_workbench.py) cover known aggregates, rejected statements, truncation, work limits, missing databases, malformed plans, empty charts and follow-ups. A permitted statement can still answer the wrong question. The agent retains four turns and does not independently fact-check generated explanations.
 
 ## Historical provenance
 
