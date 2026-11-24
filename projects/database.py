@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import csv
+import math
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -78,6 +79,12 @@ def run_query(sql: str, table: str, directory: Path = DATA) -> Result:
                                (sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 50), (sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 8),
                                (sqlite3.SQLITE_LIMIT_VDBE_OP, 20000)]:
                 conn.setlimit(key, limit)
+            # Validate the configured fixture before accepting any generated statement.
+            actual = conn.execute("SELECT name, type FROM pragma_table_info(?) ORDER BY cid", (table,)).fetchall()
+            required = [("id", "INTEGER"), ("item", "TEXT"), ("qty", "INTEGER"),
+                        ("price", "REAL"), (SCHEMAS[table][1], "TEXT")]
+            if actual != required:
+                raise QueryError(f"Database does not match the expected {table} schema.")
             conn.set_authorizer(authorize)
             deadline = time.monotonic() + 0.5
             remaining = 200
@@ -95,7 +102,17 @@ def run_query(sql: str, table: str, directory: Path = DATA) -> Result:
             if len(set(labels)) != len(labels):
                 raise QueryError("Use distinct output column aliases.")
             rows = cur.fetchmany(ROW_LIMIT + 1)
-            return Result(labels, rows[:ROW_LIMIT], len(rows) > ROW_LIMIT)
+            visible = rows[:ROW_LIMIT]
+            chars = 0
+            for row in visible:
+                for value in row:
+                    if isinstance(value, bytes) or isinstance(value, float) and not math.isfinite(value):
+                        raise QueryError("Expected JSON-compatible scalar results.")
+                    if isinstance(value, str):
+                        chars += len(value)
+            if chars > 16000:
+                raise QueryError("Returned text exceeds the result budget.")
+            return Result(labels, visible, len(rows) > ROW_LIMIT)
     except (sqlite3.Error, MemoryError, OverflowError) as exc:
         raise QueryError(f"SQLite rejected the query or could not read the fixture: {exc}") from exc
 
