@@ -1,183 +1,84 @@
-import sqlite3, io, time, json, os, re, pandas as pd
-import streamlit as st
-from langchain_openai import ChatOpenAI
-from langchain.chains import LLMChain
-from langchain.prompts import PromptTemplate
-import matplotlib.pyplot as plt
-from PIL import Image
+"""Streamlit question-to-chart application for the historical sales schema."""
+from dataclasses import dataclass
+import json
+import math
+
+from database import DATA, initialize, run_query
+from model_io import hosted_reply, object_from, validate_question
+
+PROMPT = """Given sales(id,item,qty,price,sale_date), generate a single read-only SQLite query
+and chart specification as JSON with keys sql_query, x_axis, y_axis, title, chart_type.
+Use distinct result column names, a numeric y_axis and a bar or line chart."""
+QUESTION = "Which items sold the most units in May 2024?"
+EXAMPLE = {"sql_query": "SELECT item, SUM(qty) AS units FROM sales WHERE sale_date >= '2024-05-01' "
+                        "AND sale_date < '2024-06-01' GROUP BY item ORDER BY units DESC, item",
+           "x_axis": "item", "y_axis": "units", "title": "Units sold in May 2024", "chart_type": "bar"}
 
 
-# Generate SQLite DB with small test dataset
-# conn = sqlite3.connect("recent_sales.db")
-# cur = conn.cursor()
+@dataclass(frozen=True)
+class Chart:
+    sql_query: str
+    x_axis: str
+    y_axis: str
+    title: str
+    chart_type: str
 
-# # Create sample table (only run one time, then commented out)
-# cur.execute("""
-# CREATE TABLE IF NOT EXISTS sales (
-#     id INTEGER PRIMARY KEY,
-#     item TEXT,
-#     qty INTEGER,
-#     price REAL,
-#     sale_date TEXT
-# )
-# """)
-
-# # Insert test data
-# cur.executemany(
-#     """
-# INSERT INTO sales (item, qty, price, sale_date)
-# VALUES (?,?,?,?)
-# """,
-#     [
-#         ("Bible", 3, 12.99, "2024-05-01"),
-#         ("Rosary", 5, 5.99, "2024-05-01"),
-#         ("Bible", 2, 12.99, "2024-05-03"),
-#         ("Prayer Card", 4, 1.50, "2024-05-03"),
-#         ("Crucifix", 1, 24.99, "2024-05-04"),
-#         ("Bible", 6, 12.99, "2024-05-04"),
-#         ("Hymnal", 2, 18.00, "2024-05-04"),
-#         ("Bible", 1, 12.99, "2024-05-05"),
-#     ],
-# )
-# conn.commit()
-# conn.close()
-# print("recent_sales.db ready")
-
-# Create chain
-llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
-prompt = PromptTemplate.from_template("""
-Generate **read-only SELECTs** compatible with SQLite for the sales table (columns:  id, item, qty, price, sale_date) as well as a chart config (x_axis, y_axis, title, chart_type) based on the user question below. 
-Return output as JSON object with keys:
-- sql_query
-- x_axis
-- y_axis
-- title
-- chart_type
-                                      
-User Question: ```{question}```
-
-""")
-
-sql_chain = LLMChain(llm=llm, prompt=prompt)
+    @classmethod
+    def parse(cls, raw):
+        fields = object_from(raw)
+        if fields.keys() != cls.__annotations__.keys() or not all(isinstance(v, str) and v.strip() for v in fields.values()):
+            raise ValueError("Expected five nonempty chart specification fields.")
+        chart = cls(**fields)
+        if chart.chart_type not in ("bar", "line") or chart.x_axis == chart.y_axis or len(chart.title) > 160:
+            raise ValueError("Invalid chart type, axes or title.")
+        return chart
 
 
-def execute_query(sql_query):
-    # db_path = os.getenv("TEST_DB_PATH", "recent_sales.db")
-
-    # path for streamlit:
-    db_path = os.path.abspath("../recent_sales.db")
-
-    with sqlite3.connect(db_path, uri=True, check_same_thread=False) as conn:
-        cur = conn.execute(sql_query)
-        rows = cur.fetchall()
-        cols = [d[0] for d in cur.description]
-        df = pd.DataFrame(rows, columns=cols)
-    return df
+def offline_reply(instructions, payload):
+    if payload["question"] != QUESTION:
+        raise ValueError("Select hosted mode to ask a different question.")
+    return json.dumps(EXAMPLE)
 
 
-def generate_chart(dataFrame, x_axis_label, y_axis_label, chart_title, chart_type):
-    # Generate your plot
-    dataFrame.plot(x=x_axis_label, y=y_axis_label, kind=chart_type, title=chart_title)
-
-    # Save to buffer
-    buf = io.BytesIO()
-    plt.savefig(buf, format="png")
-    buf.seek(0)
-
-    # display in notebook
-    Image.open(buf).show()
-
-    # save to disk for Streamlit/Gradio
-    with open("chart.png", "wb") as f:
-        f.write(buf.getvalue())
-
-    plt.close()
+def prepare_chart(question, reply, directory=DATA):
+    validate_question(question)
+    chart = Chart.parse(reply(PROMPT, {"question": question}))
+    result = run_query(chart.sql_query, "sales", directory)
+    if chart.x_axis not in result.columns or chart.y_axis not in result.columns:
+        raise ValueError("Chart axes must name columns returned by SQL.")
+    x, y = result.columns.index(chart.x_axis), result.columns.index(chart.y_axis)
+    for row in result.rows:
+        if row[x] is None or not isinstance(row[y], (int, float)) or not math.isfinite(row[y]):
+            raise ValueError("Chart rows need a category and finite numeric values.")
+    return chart, result
 
 
-# First Query
-# response = sql_chain.invoke({"question": "Top 3 items by quantity sold in may"})
-# parsed = json.loads(response["text"])
-# print("parsed:", parsed)
-# print("sql_query:", parsed["sql_query"])
-# data = execute_query(parsed["sql_query"])
-# print("data:", data)
-# # data:           item  total_qty
-# # 0        Bible         12
-# # 1       Rosary          5
-# # 2  Prayer Card          4
-# generate_chart(
-#     data, parsed["x_axis"], parsed["y_axis"], parsed["title"], parsed["chart_type"]
-# )
-# Output -> /chart.png written to disk
+def main():
+    import streamlit as st
 
-# Second Query
-# response_2 = sql_chain.invoke({"question": "Quantities per item sold in May"})
-# parsed_2 = json.loads(response_2["text"])
-# print("parsed_2:", parsed_2)
-# print("sql_query:", parsed_2["sql_query"])
-# data_2 = execute_query(parsed_2["sql_query"])
-# print("data_2:", data_2)
-# # data_2:           item  total_qty
-# # 0        Bible         12
-# # 1     Crucifix          1
-# # 2       Hymnal          2
-# # 3  Prayer Card          4
-# # 4       Rosary          5
-# generate_chart(
-#     data_2,
-#     parsed_2["x_axis"],
-#     parsed_2["y_axis"],
-#     parsed_2["title"],
-#     parsed_2["chart_type"],
-# )
-# Output -> /chart.png written to disk
-
-
-def check_for_errors(question):
-    BANNED_WORDS = ["drop", "delete", "update", "insert"]
-
-    if not question.strip():
-        st.error("Input is empty")
-        st.stop()
-
-    if len(question.strip()) < 8:
-        st.warning("Question may be too short")
-
-    if any(term in question.lower() for term in BANNED_WORDS):
-        st.error("Only read-only queries are allowed.")
-        st.stop()
-
-
-def generate_plot(data):
-    data.plot(kind=chart_type, x=x_axis, y=y_axis, title=title, ax=ax)
-
-
-# Begin Streamlit App
-st.title("Natural Language to SQL Chart Generator")
-
-with st.form("query_form"):
-    question = st.text_input("Enter your data question:")
-    submitted = st.form_submit_button("Submit")
-
+    st.title("Sales query workbench")
+    hosted = st.toggle("Use hosted model", value=False)
+    with st.form("query_form"):
+        question = st.text_input("Sales question", value=QUESTION, disabled=not hosted)
+        submitted = st.form_submit_button("Run query")
     if submitted:
-        check_for_errors(question)
-
         try:
-            returned_query = sql_chain.invoke({"question": question})
-            st.write("Generated SQL:")
-            parsed_response = json.loads(returned_query["text"])
-            x_axis, y_axis, title, chart_type, sql_query = (
-                parsed_response["x_axis"],
-                parsed_response["y_axis"],
-                parsed_response["title"],
-                parsed_response["chart_type"],
-                parsed_response["sql_query"],
-            )
-            st.code(sql_query)
-            query_data = execute_query(sql_query)
-            fig, ax = plt.subplots()
-            generate_plot(query_data)
-            st.pyplot(fig)
-        except Exception as e:
-            st.error(f"Error: {e}")
-            st.stop()
+            initialize("sales")
+            chart, result = prepare_chart(question, hosted_reply if hosted else offline_reply)
+            st.code(chart.sql_query, language="sql")
+            if not result.rows:
+                st.info("The query matched no rows.")
+                return
+            if result.truncated:
+                st.caption(f"Showing the first {len(result.rows)} rows.")
+            records = [dict(zip(result.columns, row)) for row in result.rows]
+            st.dataframe(records)
+            st.text(chart.title)
+            plot = st.bar_chart if chart.chart_type == "bar" else st.line_chart
+            plot(records, x=chart.x_axis, y=chart.y_axis)
+        except (OSError, ValueError) as exc:
+            st.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

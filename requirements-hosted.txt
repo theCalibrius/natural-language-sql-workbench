@@ -1,0 +1,2 @@
+# Optional hosted chat, for either application
+openai>=1.30,<3
