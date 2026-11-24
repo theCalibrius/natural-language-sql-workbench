@@ -12,11 +12,13 @@ def hosted_reply(instructions: str, payload: dict) -> str:
         raise ValueError("Install the optional OpenAI SDK for hosted mode.") from exc
     try:
         result = OpenAI(timeout=30, max_retries=1).chat.completions.create(
-            model=os.getenv("CHAT_MODEL", "gpt-4o-mini"),
+            model=os.getenv("CHAT_MODEL") or "gpt-4o-mini",
             messages=[{"role": "system", "content": instructions},
                       {"role": "user", "content": json.dumps(payload)}],
             response_format={"type": "json_object"})
-        return result.choices[0].message.content or ""
+        if not result.choices or not result.choices[0].message.content:
+            raise ValueError("The chat provider returned no text.")
+        return result.choices[0].message.content
     except APIError as exc:
         raise ValueError("The provider request failed. Check access and model configuration.") from exc
 
